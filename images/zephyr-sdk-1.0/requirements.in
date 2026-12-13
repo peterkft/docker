@@ -1,19 +1,11 @@
-# The Python tools in the zephyr-sdk-1.0 image: Zephyr v4.5.0's own
-# requirements (scripts/requirements-base.txt, -build-test.txt, -run-test.txt
-# and -extras.txt), so west, its extension commands, twister and the NXP
-# signing tools work. requirements-compliance.txt is left out: it's for
-# checking patches sent to Zephyr itself (the image has clang-format from
-# Ubuntu instead of the pip package).
-#
-# requirements.txt is compiled from this file and pins every package,
-# dependencies too, with its SHA-256; recompile it after a change, or when
-# moving to a new Zephyr release (copy its lists in first):
+# Zephyr v4.5.0's Python requirements, minus requirements-compliance.txt.
+# Recompile requirements.txt after any change:
 #
 #   cd images/zephyr-sdk-1.0
 #   docker run --rm --user "$(id -u):$(id -g)" -e UV_CACHE_DIR=/tmp -v "$PWD:/w" -w /w \
 #     ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
 #     uv pip compile --python-version 3.12 --python-platform x86_64-unknown-linux-gnu \
-#     --generate-hashes --no-header --emit-index-url -o requirements.txt requirements.in
+#     --no-header --no-annotate --emit-index-url -o requirements.txt requirements.in
 
 # requirements-base.txt
 pyelftools>=0.29

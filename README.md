@@ -25,7 +25,7 @@ images/
 
 ## Image contract
 
-Every image keeps these promises, so a project's build script works with any of them. Changing one is a new major version.
+Every image keeps these promises, so a project's build script works with any of them, except `zephyr-sdk-1.0`, which is for CI only and runs as root. Changing one is a new major version.
 
 | What | Promise |
 | --- | --- |
@@ -70,7 +70,7 @@ A project can try a local build before it's published by pointing its image sett
 
 ## Publishing
 
-1. Push the change to a branch. The Images workflow builds the changed images and pushes each as `:ci-<run id>`. A separate job then pulls it on a fresh runner, the way a project gets it, and runs its `smoke.sh` as two different non-root users. Watch it with `gh run watch`.
+1. Push the change to a branch. The Images workflow builds the changed images and pushes each as `:ci-<run id>`. A separate job then pulls it on a fresh runner, the way a project gets it, and runs its `smoke.sh` as two different non-root users (`zephyr-sdk-1.0` as root). Watch it with `gh run watch`.
 2. Merge it into `main`. That run does the same, then tags each image that passed as `:latest` and `:sha-<commit>`. The tags go on the image the smoke test pulled; nothing is rebuilt.
 3. Optionally, to give a build a version, tag and push:
    ```bash
@@ -80,7 +80,7 @@ A project can try a local build before it's published by pointing its image sett
 
 ## Building Zephyr firmware in `zephyr-sdk-1.0`
 
-The image has the tools, not Zephyr: a project pins Zephyr in its own `west.yml` and west fetches it. A west workspace keeps Zephyr and its modules next to the project's repository, so the project mounts a named volume on `/src` for the workspace and its repository below it, at `/src/app`. The volume keeps Zephyr between runs; `/src` stays the working directory.
+The image is for CI and runs as root, so files it writes to a mounted folder belong to root. The image has the tools, not Zephyr: a project pins Zephyr in its own `west.yml` and west fetches it. A west workspace keeps Zephyr and its modules next to the project's repository, so the project mounts a named volume on `/src` for the workspace and its repository below it, at `/src/app`. The volume keeps Zephyr between runs; `/src` stays the working directory.
 
 A `west.yml` in the project's repository that fetches only what the FRDM-MCXW72 needs:
 
@@ -101,9 +101,9 @@ manifest:
 
 ```bash
 run() {
-  docker run --rm --user "$(id -u):$(id -g)" \
+  docker run --rm \
     -v myproject-west:/src -v "$PWD:/src/app" \
-    -v myproject-cache:/home/builder/.cache \
+    -v myproject-cache:/root/.cache \
     ghcr.io/peterkft/zephyr-sdk-1.0:latest "$@"
 }
 run bash -c '[[ -d .west ]] || west init -l app'   # once per volume
@@ -116,7 +116,7 @@ run west build -b frdm_mcxw72/mcxw727c -d app/build/fw app
 - **C23 and C++23 in firmware:** `CONFIG_STD_C23=y`, and `CONFIG_CPP=y` with `CONFIG_STD_CPP23=y`, in `prj.conf`. GCC 14 sets `__STDC_VERSION__` to `202000L` in C23 (Clang 20 gives `202311L`), so test for C23 with `__STDC_VERSION__ > 201710L`.
 - **Flashing and debugging** aren't in the image: flash `build/zephyr/zephyr.bin` or `.hex` from the host with LinkServer or MCUXpresso. From WSL2, a container reaches the board's MCU-Link only through `usbipd`.
 - **Bluetooth blobs:** the MCXW72's radio firmware comes from NXP under its own licence. `--auto-accept` accepts it, as the prompt would; read it once first (`west blobs fetch hal_nxp` in a terminal shows it). The blobs land in the volume, in `modules/hal/nxp/zephyr/blobs`, not in the image.
-- **Caches:** ccache and Zephyr keep theirs in `/home/builder/.cache`, so a volume there speeds rebuilds up.
+- **Caches:** ccache and Zephyr keep theirs in `/root/.cache`, so a volume there speeds rebuilds up.
 
 ### Unit tests with GoogleTest
 

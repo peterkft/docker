@@ -1,29 +1,16 @@
 #!/usr/bin/env bash
-# Smoke test for the zephyr-sdk-1.0 image. The Images workflow pulls the image
-# it just pushed and runs this inside it as non-root users: the runner's own
-# UID and an arbitrary one.
-#   docker run --rm --user "$(id -u):$(id -g)" \
+# Smoke test for zephyr-sdk-1.0, run inside the image as root:
+#   docker run --rm \
 #     -v "$PWD/images/zephyr-sdk-1.0/smoke.sh:/smoke.sh:ro" zephyr-sdk-1.0:dev bash /smoke.sh
-# It fetches Zephyr (only what the FRDM-MCXW72 needs, shallow) from GitHub.
 set -euo pipefail
 
-# The Zephyr release the firmware test builds, and the board it builds for.
+# Zephyr release and board for the firmware build.
 ZEPHYR_VERSION=v4.5.0
 BOARD=frdm_mcxw72/mcxw727c
 
 echo "zephyr-sdk-1.0 ${BUILDER_IMAGE_VERSION:-unknown}, running as $(id -u):$(id -g)"
 
-# A build that needs a name for its UID adds it, as the image contract says.
-if ! getent passwd "$(id -u)" >/dev/null; then
-  echo "builder:x:$(id -u):$(id -g)::$HOME:/bin/bash" >> /etc/passwd
-fi
-if ! getent group "$(id -g)" >/dev/null; then
-  echo "builder:x:$(id -g):" >> /etc/group
-fi
-getent passwd "$(id -u)"
-
-# Programs built here for the host (unit tests, tools) need this glibc or
-# newer. Change this only on purpose.
+# Host programs built here need this glibc or newer.
 glibc="$(getconf GNU_LIBC_VERSION)"
 echo "$glibc"
 if [[ "$glibc" != "glibc 2.39" ]]; then
@@ -31,14 +18,7 @@ if [[ "$glibc" != "glibc 2.39" ]]; then
   exit 1
 fi
 
-# Home, caches, scratch and the west workspace must be writable by whoever
-# runs the image.
-for dir in "$HOME" "$HOME/.cache" "$HOME/.npm" /cache /src /opt/venv/lib/python3.12/site-packages; do
-  touch "$dir/.smoke-$$"
-  rm "$dir/.smoke-$$"
-done
-
-# The tool versions this image promises.
+# Tool versions.
 [[ "$(gcc -dumpfullversion)" == 14.* ]]
 [[ "$(c++ -dumpfullversion)" == 14.* ]]
 [[ "$(clang --version)" == *"clang version 20."* ]]
@@ -65,8 +45,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-# The Zephyr SDK's Arm toolchain: GCC 14.3, and C23 and C++23 code for the
-# MCXW72's Cortex-M33 compiled with it.
+# Arm toolchain: C23 and C++23 for the Cortex-M33.
 echo "ZEPHYR_SDK_INSTALL_DIR=$ZEPHYR_SDK_INSTALL_DIR"
 [[ "$(cat "$ZEPHYR_SDK_INSTALL_DIR/sdk_version")" == 1.0.1 ]]
 arm_gcc="$ZEPHYR_SDK_INSTALL_DIR/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc"
@@ -97,9 +76,7 @@ info="$(file -b target_cpp.o)"
 echo "target_cpp.o: $info"
 [[ "$info" == *"ELF 32-bit LSB relocatable, ARM"* ]]
 
-# Host unit tests: a C23 and C++23 library tested with GoogleTest, built and
-# run with GCC (with gcovr coverage) and with Clang, the way a project's
-# CMakeLists.txt would.
+# Host unit tests with GoogleTest, built with GCC (plus coverage) and Clang.
 mkdir -p host/src host/tests
 cat > host/CMakeLists.txt <<'EOF'
 cmake_minimum_required(VERSION 3.28)
@@ -110,8 +87,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-# With C++20 and newer, CMake scans for modules and gives GCC flags
-# (-fmodules-ts, -fdeps-format) that clang-tidy rejects: off unless needed.
+# Module scanning adds GCC flags that clang-tidy rejects.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 find_package(GTest CONFIG REQUIRED)
 enable_testing()
@@ -181,8 +157,7 @@ TEST(Parse, Expected) {
     EXPECT_EQ(parse_int("4x").error(), ParseError::kNotANumber);
 }
 TEST(Cpp23, Ranges) {
-    // Clang 20 can't compile the pipe form, iota(1, 4) | ranges::to<vector>(),
-    // with Ubuntu 24.04's libstdc++ 14.2 (std::forward_like); the call works.
+    // Clang 20 can't compile the pipe form with libstdc++ 14.
     auto v = std::ranges::to<std::vector>(std::views::iota(1, 4));
     EXPECT_THAT(v, ::testing::ElementsAre(1, 2, 3));
     std::println("C++ {}", __cplusplus);
@@ -198,8 +173,7 @@ for compiler in gcc clang; do
 done
 gcovr --root host --object-directory build-gcc --filter host/src --fail-under-line 100
 
-# clang-format: a project's .clang-format, a file that follows it and one
-# that doesn't.
+# clang-format: passes clean code, flags bad code.
 cat > host/.clang-format <<'EOF'
 BasedOnStyle: Google
 IndentWidth: 4
@@ -213,8 +187,7 @@ if clang-format --dry-run --Werror host/src/ugly.cpp 2>/dev/null; then
 fi
 rm host/src/ugly.cpp
 
-# clang-tidy: runs on the GCC build's compile_commands.json, finds nothing in
-# clean code and finds what it should in code that isn't.
+# clang-tidy: passes clean code, flags bad code.
 cat > host/.clang-tidy <<'EOF'
 Checks: "-*,bugprone-*,-bugprone-easily-swappable-parameters,modernize-*,-modernize-use-trailing-return-type,performance-*,readability-braces-around-statements"
 WarningsAsErrors: "*"
@@ -229,9 +202,7 @@ if clang-tidy --quiet host/src/legacy.cpp -- -std=c++23 2>/dev/null; then
 fi
 run-clang-tidy -p build-gcc -quiet 'host/src/.*\.(c|cpp)$' >/dev/null
 
-# Zephyr: a west workspace with Zephyr pinned and only the modules the
-# FRDM-MCXW72 needs, then a C23 and C++23 application built for it with the
-# SDK. A project does the same with a volume on /src (see the README).
+# Zephyr: fetch it with west and build a C23/C++23 app for the board.
 mkdir -p zws/app/src
 cat > zws/app/west.yml <<EOF
 manifest:
@@ -263,7 +234,7 @@ EOF
 cat > zws/app/src/version.c <<'EOF'
 #include <stdint.h>
 constexpr uint32_t kVersion = 2023;
-// C23, as GCC 14 reports it: 202000L (Clang 20 and GCC 15 give 202311L).
+// GCC 14 reports C23 as 202000L.
 static_assert(__STDC_VERSION__ > 201710L);
 uint32_t app_version(void) { return kVersion; }
 EOF
