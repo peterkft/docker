@@ -151,8 +151,11 @@ jobs:
 
       - name: Smoke test
         # As the runner's own user and as an arbitrary one: images must work for any UID.
+        # zephyr-sdk-1.0 is for CI only and runs as root.
         run: |
-          for user in "$(id -u):$(id -g)" 12345:12345; do
+          users=("$(id -u):$(id -g)" 12345:12345)
+          if [[ "$IMAGE" == zephyr-sdk-1.0 ]]; then users=(0:0); fi
+          for user in "${users[@]}"; do
             echo "::group::Smoke test as $user"
             docker run --rm --pull never --user "$user" \
               -v "$PWD/images/$IMAGE/smoke.sh:/smoke.sh:ro" "$CANDIDATE" bash /smoke.sh
