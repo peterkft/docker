@@ -11,6 +11,7 @@ LABEL org.opencontainers.image.title="zephyr-sdk-1.0" \
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # Build tools, GCC 14 and LLVM 20. Versions come from the pinned Ubuntu digest.
+# libclang-rt-20-dev has Clang's sanitizer runtimes; clang-20 doesn't pull it in.
 # hadolint ignore=DL3008
 RUN export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
@@ -19,6 +20,7 @@ RUN export DEBIAN_FRONTEND=noninteractive; \
         device-tree-compiler libmagic1 \
         gcc-14 g++-14 gcc-14-multilib g++-14-multilib \
         clang-20 clang-format-20 clang-tidy-20 clang-tools-20 clangd-20 llvm-20 \
+        libclang-rt-20-dev \
         python3 python3-dev python3-venv; \
     rm -rf /var/lib/apt/lists/*; \
     for tool in gcc g++ cpp gcov gcov-tool gcc-ar gcc-nm gcc-ranlib; do \
@@ -33,11 +35,15 @@ RUN export DEBIAN_FRONTEND=noninteractive; \
 
 # Zephyr SDK 1.0.1 with only the Arm toolchain.
 ARG ZEPHYR_SDK_VERSION=1.0.1
+ARG ZEPHYR_SDK_SHA256=ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb
+ARG ZEPHYR_ARM_TOOLCHAIN_SHA256=21b85981cb5a1818d9bc53d82af80f208946ec038b982ff1907287572ed3a634
 ENV ZEPHYR_SDK_INSTALL_DIR=/opt/zephyr-sdk-${ZEPHYR_SDK_VERSION} \
     ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 RUN base="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZEPHYR_SDK_VERSION}"; \
     curl -fsSL -o /tmp/sdk.tar.xz "${base}/zephyr-sdk-${ZEPHYR_SDK_VERSION}_linux-x86_64_minimal.tar.xz"; \
     curl -fsSL -o /tmp/arm.tar.xz "${base}/toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz"; \
+    echo "${ZEPHYR_SDK_SHA256}  /tmp/sdk.tar.xz" | sha256sum -c -; \
+    echo "${ZEPHYR_ARM_TOOLCHAIN_SHA256}  /tmp/arm.tar.xz" | sha256sum -c -; \
     tar -xJf /tmp/sdk.tar.xz -C /opt --no-same-owner; \
     rm -rf "${ZEPHYR_SDK_INSTALL_DIR}/hosttools"; \
     mkdir "${ZEPHYR_SDK_INSTALL_DIR}/gnu"; \
@@ -46,21 +52,29 @@ RUN base="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZEPH
     test "$(cat "${ZEPHYR_SDK_INSTALL_DIR}/sdk_version")" = "${ZEPHYR_SDK_VERSION}"; \
     "${ZEPHYR_SDK_INSTALL_DIR}/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" --version | head -n 1
 
-# GoogleTest 1.18.0: find_package(GTest CONFIG REQUIRED).
+# GoogleTest 1.18.0, kept two ways:
+#   - installed as a prebuilt lib for find_package(GTest CONFIG REQUIRED);
+#   - source left at GTEST_VENDOR_DIR so a project that must build GoogleTest
+#     itself (e.g. under ASan/UBSan, to keep instrumentation consistent) can do
+#     so offline via FetchContent instead of fetching it over the network.
 ARG GOOGLETEST_VERSION=1.18.0
+ARG GOOGLETEST_SHA256=6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5
 ENV GTEST_HOME=/opt/googletest \
-    CMAKE_PREFIX_PATH=/opt/googletest
+    CMAKE_PREFIX_PATH=/opt/googletest \
+    GTEST_VENDOR_DIR=/opt/googletest-src
 RUN curl -fsSL -o /tmp/googletest.tar.gz \
         "https://github.com/google/googletest/releases/download/v${GOOGLETEST_VERSION}/googletest-${GOOGLETEST_VERSION}.tar.gz"; \
-    mkdir /tmp/googletest; \
-    tar -xzf /tmp/googletest.tar.gz -C /tmp/googletest --strip-components=1 --no-same-owner; \
-    cmake -S /tmp/googletest -B /tmp/googletest/build -G Ninja \
+    echo "${GOOGLETEST_SHA256}  /tmp/googletest.tar.gz" | sha256sum -c -; \
+    mkdir "${GTEST_VENDOR_DIR}"; \
+    tar -xzf /tmp/googletest.tar.gz -C "${GTEST_VENDOR_DIR}" --strip-components=1 --no-same-owner; \
+    cmake -S "${GTEST_VENDOR_DIR}" -B /tmp/googletest-build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${GTEST_HOME}" \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON; \
-    cmake --build /tmp/googletest/build; \
-    cmake --install /tmp/googletest/build; \
-    rm -rf /tmp/googletest /tmp/googletest.tar.gz; \
-    test -f "${GTEST_HOME}/lib/libgtest.a"; test -f "${GTEST_HOME}/lib/libgmock_main.a"
+    cmake --build /tmp/googletest-build; \
+    cmake --install /tmp/googletest-build; \
+    rm -rf /tmp/googletest-build /tmp/googletest.tar.gz; \
+    test -f "${GTEST_HOME}/lib/libgtest.a"; test -f "${GTEST_HOME}/lib/libgmock_main.a"; \
+    test -f "${GTEST_VENDOR_DIR}/CMakeLists.txt"
 
 # Python tools (west, twister, pyocd, ...) in /opt/venv.
 COPY requirements.txt /tmp/python/
