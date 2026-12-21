@@ -46,21 +46,27 @@ RUN base="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZEPH
     test "$(cat "${ZEPHYR_SDK_INSTALL_DIR}/sdk_version")" = "${ZEPHYR_SDK_VERSION}"; \
     "${ZEPHYR_SDK_INSTALL_DIR}/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" --version | head -n 1
 
-# GoogleTest 1.18.0: find_package(GTest CONFIG REQUIRED).
+# GoogleTest 1.18.0, kept two ways:
+#   - installed as a prebuilt lib for find_package(GTest CONFIG REQUIRED);
+#   - source left at GTEST_VENDOR_DIR so a project that must build GoogleTest
+#     itself (e.g. under ASan/UBSan, to keep instrumentation consistent) can do
+#     so offline via FetchContent instead of fetching it over the network.
 ARG GOOGLETEST_VERSION=1.18.0
 ENV GTEST_HOME=/opt/googletest \
-    CMAKE_PREFIX_PATH=/opt/googletest
+    CMAKE_PREFIX_PATH=/opt/googletest \
+    GTEST_VENDOR_DIR=/opt/googletest-src
 RUN curl -fsSL -o /tmp/googletest.tar.gz \
         "https://github.com/google/googletest/releases/download/v${GOOGLETEST_VERSION}/googletest-${GOOGLETEST_VERSION}.tar.gz"; \
-    mkdir /tmp/googletest; \
-    tar -xzf /tmp/googletest.tar.gz -C /tmp/googletest --strip-components=1 --no-same-owner; \
-    cmake -S /tmp/googletest -B /tmp/googletest/build -G Ninja \
+    mkdir "${GTEST_VENDOR_DIR}"; \
+    tar -xzf /tmp/googletest.tar.gz -C "${GTEST_VENDOR_DIR}" --strip-components=1 --no-same-owner; \
+    cmake -S "${GTEST_VENDOR_DIR}" -B /tmp/googletest-build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${GTEST_HOME}" \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON; \
-    cmake --build /tmp/googletest/build; \
-    cmake --install /tmp/googletest/build; \
-    rm -rf /tmp/googletest /tmp/googletest.tar.gz; \
-    test -f "${GTEST_HOME}/lib/libgtest.a"; test -f "${GTEST_HOME}/lib/libgmock_main.a"
+    cmake --build /tmp/googletest-build; \
+    cmake --install /tmp/googletest-build; \
+    rm -rf /tmp/googletest-build /tmp/googletest.tar.gz; \
+    test -f "${GTEST_HOME}/lib/libgtest.a"; test -f "${GTEST_HOME}/lib/libgmock_main.a"; \
+    test -f "${GTEST_VENDOR_DIR}/CMakeLists.txt"
 
 # Python tools (west, twister, pyocd, ...) in /opt/venv.
 COPY requirements.txt /tmp/python/

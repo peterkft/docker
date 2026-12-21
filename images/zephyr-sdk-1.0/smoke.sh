@@ -173,6 +173,44 @@ for compiler in gcc clang; do
 done
 gcovr --root host --object-directory build-gcc --filter host/src --fail-under-line 100
 
+# Vendored GoogleTest source: a project that must build GoogleTest itself (e.g.
+# under sanitizers, to match instrumentation) can do so offline via FetchContent,
+# with no network fetch.
+echo "GTEST_VENDOR_DIR=$GTEST_VENDOR_DIR"
+[[ -f "$GTEST_VENDOR_DIR/CMakeLists.txt" ]]
+mkdir -p vendor/tests
+cat > vendor/CMakeLists.txt <<'EOF'
+cmake_minimum_required(VERSION 3.28)
+project(vendor_gtest LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+include(FetchContent)
+# SOURCE_DIR pins the vendored tree, so configuration never reaches the network.
+FetchContent_Declare(googletest SOURCE_DIR "$ENV{GTEST_VENDOR_DIR}")
+FetchContent_MakeAvailable(googletest)
+enable_testing()
+add_executable(vendor_tests tests/vendor_tests.cpp)
+target_link_libraries(vendor_tests PRIVATE GTest::gtest_main)
+include(GoogleTest)
+gtest_discover_tests(vendor_tests)
+EOF
+cat > vendor/tests/vendor_tests.cpp <<'EOF'
+#include <gtest/gtest.h>
+#include <string>
+#include <vector>
+TEST(Vendor, SanitizedContainers) {
+    std::vector<std::string> v{"a", "b"};
+    v.emplace_back("c");
+    EXPECT_EQ(v.size(), 3u);
+}
+EOF
+cmake -S vendor -B build-vendor -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" >/dev/null
+cmake --build build-vendor
+# No _deps/googletest-src means GoogleTest came from the vendor dir, not a fetch.
+[[ ! -e build-vendor/_deps/googletest-src ]]
+ctest --test-dir build-vendor --output-on-failure
+
 # clang-format: passes clean code, flags bad code.
 cat > host/.clang-format <<'EOF'
 BasedOnStyle: Google
