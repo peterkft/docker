@@ -7,7 +7,7 @@
 #
 # The Ubuntu release sets the oldest Linux the programs built here run on
 # (22.04, glibc 2.35), and smoke.sh checks it. Move it only on purpose.
-FROM ubuntu:22.04@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956
+FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 
 LABEL org.opencontainers.image.title="tauri-builder" \
       org.opencontainers.image.description="Builds Tauri 2 apps and static Linux binaries; runs as any user"
